@@ -31,6 +31,10 @@ struct header_data
     double UnitVelocity_in_cm_per_s;
     /* Number of k values to use for the neutrinos.*/
     int neutrinonk;
+    /* If 1, the IC stores an individual mass for each particle in the Mass block
+     * (e.g. pygenic with PerturbMass = 1), and MassTable is the mean mass of each type.
+     * Read from the optional header attribute PerturbMass; 0 if absent. */
+    int PerturbMass;
 };
 
 /* Store parameters for unit conversions

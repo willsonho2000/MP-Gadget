@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include <float.h>
 #include <string.h>
 #include <stdarg.h>
 #include <omp.h>
@@ -295,6 +296,9 @@ petaio_read_snapshot(int num, const char * OutputDir, Cosmology * CP, struct hea
 
     struct IOTable IOTable[1] = {0};
     int missing_mass_from_header[6] = {0};
+    /* Types whose per-particle masses were read from a PerturbMass = 1 IC,
+     * and so must not be reset to the MassTable value below. */
+    int mass_from_ic[6] = {0};
     /* Always try to read the metal tables.
      * This lets us turn it off for a short period and then re-enable it.
      * Note the metal fields are non-fatal so this does not break resuming without metals.*/
@@ -320,8 +324,11 @@ petaio_read_snapshot(int num, const char * OutputDir, Cosmology * CP, struct hea
                 keep |= (0 == strcmp(IOTable->ent[i].name, "BlackholeMass"));
                 keep |= (0 == strcmp(IOTable->ent[i].name, "MinPotPos"));
             }
-            /* Some IC codes may set the particle mass directly, rather than in the header*/
-            if(header->MassTable[ptype] <= 0)
+            /* Some IC codes may set the particle mass directly, rather than in the header.
+             * Mass-perturbed ICs (header PerturbMass = 1) store an individual mass for each
+             * particle, with the mean in MassTable. Only trust the Mass block when the header
+             * says so: an IC directory may keep a stale Mass block from an earlier run. */
+            if(header->MassTable[ptype] <= 0 || header->PerturbMass)
                 keep |= (0 == strcmp(IOTable->ent[i].name, "Mass"));
             if(!keep) continue;
         }
@@ -336,8 +343,11 @@ petaio_read_snapshot(int num, const char * OutputDir, Cosmology * CP, struct hea
         if(0 == strcmp(IOTable->ent[i].name, "Mass") && header->MassTable[ptype] > 0)
             required = 0;
         int read_status = petaio_read_block(&bf, blockname, &array, required);
-        if(0 == read_status)
+        if(0 == read_status) {
             petaio_readout_buffer(&array, &IOTable->ent[i], &conv, PartManager, SlotsManager);
+            if(ic && header->PerturbMass && 0 == strcmp(IOTable->ent[i].name, "Mass"))
+                mass_from_ic[ptype] = 1;
+        }
         else if(0 == strcmp(IOTable->ent[i].name, "Mass") && header->MassTable[ptype] > 0)
             missing_mass_from_header[ptype] = 1;
         petaio_destroy_buffer(&array);
@@ -378,12 +388,49 @@ petaio_read_snapshot(int num, const char * OutputDir, Cosmology * CP, struct hea
          * */
         struct particle_data * parts = PartManager->Base;
         int i;
-        /* touch up the mass -- IC files save mass in header */
+        /* touch up the mass -- IC files save mass in header,
+         * except for the types whose individual masses were read from a mass-perturbed IC. */
         #pragma omp parallel for
         for(i = 0; i < PartManager->NumPart; i++)
         {
-            if(header->MassTable[parts[i].Type] > 0)
+            if(header->MassTable[parts[i].Type] > 0 && !mass_from_ic[parts[i].Type])
                 parts[i].Mass = header->MassTable[parts[i].Type];
+        }
+
+        if(header->PerturbMass) {
+            /* Report the per-particle masses relative to the mean, so the log shows
+             * whether the baryon - CDM mass perturbation made it into the run. */
+            double mmin[6], mmax[6], msum[6] = {0};
+            int ptype;
+            for(ptype = 0; ptype < 6; ptype++) {
+                mmin[ptype] = DBL_MAX;
+                mmax[ptype] = -DBL_MAX;
+            }
+            for(i = 0; i < PartManager->NumPart; i++) {
+                int t = parts[i].Type;
+                if(t < 0 || t >= 6 || !mass_from_ic[t])
+                    continue;
+                const double m = parts[i].Mass;
+                if(m < mmin[t]) mmin[t] = m;
+                if(m > mmax[t]) mmax[t] = m;
+                msum[t] += m;
+            }
+            MPI_Allreduce(MPI_IN_PLACE, mmin, 6, MPI_DOUBLE, MPI_MIN, Comm);
+            MPI_Allreduce(MPI_IN_PLACE, mmax, 6, MPI_DOUBLE, MPI_MAX, Comm);
+            MPI_Allreduce(MPI_IN_PLACE, msum, 6, MPI_DOUBLE, MPI_SUM, Comm);
+            for(ptype = 0; ptype < 6; ptype++) {
+                if(header->NTotal[ptype] == 0)
+                    continue;
+                if(!mass_from_ic[ptype]) {
+                    message(0, "PerturbMass IC: type %d has no Mass block; using MassTable = %g for all particles.\n",
+                            ptype, header->MassTable[ptype]);
+                    continue;
+                }
+                const double mt = header->MassTable[ptype];
+                message(0, "PerturbMass IC: type %d masses read from the IC: mean %g (MassTable %g), "
+                        "m/MassTable - 1 in [%+.3e, %+.3e]\n", ptype, msum[ptype] / header->NTotal[ptype], mt,
+                        mmin[ptype] / mt - 1, mmax[ptype] / mt - 1);
+            }
         }
 
         if (!IO.UsePeculiarVelocity ) {
@@ -536,6 +583,9 @@ petaio_read_header_internal(BigFile * bf, Cosmology * CP, struct header_data * H
      * and v / sqrt(a) = sqrt(a) dx/dt in the ICs. Note that snapshots never match Gadget-2, which
      * saves physical peculiar velocity / sqrt(a) in both ICs and snapshots. */
     IO.UsePeculiarVelocity = _get_attr_int(&bh, "UsePeculiarVelocity", 0);
+    /* Written by pygenic: 1 if the IC stores per-particle masses in the Mass block
+     * (PerturbMass = 1, the baryon - CDM density difference is in the masses). */
+    Header->PerturbMass = _get_attr_int(&bh, "PerturbMass", 0);
 
     if(0 != big_block_get_attr(&bh, "TotNumPartInit", Header->NTotalInit, "u8", 6)) {
         int ptype;
