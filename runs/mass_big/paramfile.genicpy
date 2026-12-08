@@ -19,7 +19,7 @@ PerturbMass = 1
 MakeGlassGas = 0
 
 #Tabulated output in Mpc/h units.
-FileWithInputSpectrum = ../WDM_pk_99.dat  # filename of tabulated input spectrum (if used)
+FileWithInputSpectrum = ../class_pk_99.dat  # filename of tabulated input spectrum (if used)
 FileWithTransferFunction = ../class_tk_99.dat  # filename of transfer functions for different species
                                     # Note: This can be chosen different from UnitLength_in_cm
 # May be used to tilt the primordial index. Only used if WhichSpectum != 2

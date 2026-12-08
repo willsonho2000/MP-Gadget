@@ -9,7 +9,9 @@ per percent of mass.
 
 With PerturbMass = 1 the masses are m_gas = <m_gas> (1 + f_c delta_bc) and
 m_cdm = <m_cdm> (1 - f_b delta_bc), so the gas distribution is the mirror image of the
-dark matter one, wider by f_c / f_b.
+dark matter one, wider by f_c / f_b. With MakePerturbDM = 0 only the gas has perturbed
+masses, m_gas = <m_gas> (1 + delta_bc); the dark matter has no Mass block (all its
+particles have the MassTable mass) and is drawn as a line at 0.
 """
 import argparse
 
@@ -39,8 +41,16 @@ def main():
     f_b = float(attrs["OmegaBaryon"][0]) / float(attrs["Omega0"][0])
 
     # Mass perturbation of each particle in percent: 100 (m / <m> - 1)
-    pert = {pt: 100 * (f[f"{pt}/Mass"][:].astype("f8") / head["masstable"][pt] - 1) for pt in head["types"]}
+    # Types without a Mass block (dark matter with MakePerturbDM = 0) all have the MassTable mass.
+    pert = {pt: 100 * (f[f"{pt}/Mass"][:].astype("f8") / head["masstable"][pt] - 1)
+            for pt in head["types"] if f"{pt}/Mass" in f.blocks}
     print(f"{label_of(path)}: particle masses relative to the mean of each species")
+    for pt in head["types"]:
+        if pt not in pert:
+            print(f"  {SPECIES[pt][0]}: no Mass block, every particle has the mean mass "
+                  f"{head['masstable'][pt]:.6g} (internal units)")
+    if not pert:
+        raise SystemExit(f"{path}: no particle type has a Mass block")
     for pt, p in pert.items():
         print(f"  {SPECIES[pt][0]}: mean mass {head['masstable'][pt]:.6g} (internal units), "
               f"perturbation mean {p.mean():+.1e}%, rms {p.std():.3f}%, "
@@ -63,11 +73,18 @@ def main():
         ax.fill_between(centres, density, step="mid", color=color, alpha=0.18, lw=0)
         ax.step(centres, density, where="mid", color=color, lw=1.8,
                 label=f"{name}:  rms {p.std():.2f}%,  range {p.min():+.1f}% to {p.max():+.1f}%")
-    ax.axvline(0, color=INK_SECONDARY, lw=1, ls=":")
+    # Types without a Mass block: every particle has exactly the mean mass. Their histogram is a
+    # single spike at 0, drawn as a line so that it does not set the y scale.
+    uniform = [pt for pt in head["types"] if pt not in pert]
+    for pt in uniform:
+        name, color = SPECIES[pt]
+        ax.axvline(0, color=color, lw=2.2, label=f"{name}:  uniform mass (all at 0%)")
+    if not uniform:
+        ax.axvline(0, color=INK_SECONDARY, lw=1, ls=":")
     ax.set_xlabel(r"particle mass relative to the mean of its species,  $m / \langle m \rangle - 1$  [%]")
     ax.set_ylabel("fraction of particles per percent")
     ax.set_ylim(0, 1.2 * ax.get_ylim()[1])  # headroom for the legend
-    ax.legend(frameon=False, fontsize=10, loc="upper right")
+    ax.legend(frameon=False, fontsize=10, loc="upper left")
     ax.set_facecolor(SURFACE)
     ax.grid(color=GRID, lw=0.6)
     ax.set_axisbelow(True)

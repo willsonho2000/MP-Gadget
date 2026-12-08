@@ -1,7 +1,11 @@
 """Write the initial conditions as a BigFile snapshot. Port of libgenic/save.c."""
 
+import os
+import shutil
+
 import numpy as np
 
+from .physconst import message
 from .power import TNAMES
 
 
@@ -10,6 +14,14 @@ def create_file(path):
         import bigfile
     except ImportError as err:  # pragma: no cover
         raise ImportError("The python 'bigfile' package is needed to write ICs: pip install bigfile") from err
+    # bigfile only overwrites the blocks that are written again, so blocks of an earlier IC at
+    # this path (e.g. a Mass block from a PerturbMass run) would survive and be read as part of
+    # the new IC. Remove an earlier IC first; refuse to touch anything that is not a BigFile.
+    if os.path.exists(path):
+        if not os.path.exists(os.path.join(path, "Header")):
+            raise FileExistsError("%s exists and is not a BigFile IC: not overwriting it" % path)
+        message("Removing the earlier IC at %s" % path)
+        shutil.rmtree(path)
     return bigfile.File(path, create=True)
 
 
@@ -46,7 +58,8 @@ def saveheader(bf, ncdm, ngas, cosmo, config):
         "HubbleParam": np.float64(cosmo.HubbleParam),
         "Seed": np.int64(config.Seed),
         "UnitaryAmplitude": np.int32(config.UnitaryAmplitude),
-        # If 1, each particle has its own mass in the Mass block, and MassTable is the mean.
+        # If 1, the perturbed types (gas, and CDM unless MakePerturbDM = 0) have their own
+        # masses in the Mass block, and MassTable is the mean.
         "PerturbMass": np.int32(config.PerturbMass),
     }
     with bf.create("Header") as bheader:

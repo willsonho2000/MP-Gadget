@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from pygenic import mesh, params, zeldovich
+from pygenic import mesh, params, save, zeldovich
 from pygenic.cosmology import Cosmology
 from pygenic.main import generate
 from pygenic.power import DELTA_TOT, PowerSpectrum
@@ -238,6 +238,57 @@ def test_perturbed_masses(tmp_path):
     _, p_gas = measure_power(f["0/Position"][:], box, 64, f["0/Mass"][:])
     assert np.allclose(n_gas[sel] / n_cdm[sel], 1, rtol=5e-2)
     assert np.all(np.abs(p_gas[sel] / n_gas[sel] - 1) > 0.1)
+
+
+@pytest.mark.skipif(not os.path.exists(os.path.join(EXAMPLES, "neutrinos", "class_tk_nu_99.dat")),
+                    reason="needs the example CLASS tables")
+def test_perturbed_gas_masses_only(tmp_path):
+    bigfile = pytest.importorskip("bigfile")
+    tabdir = os.path.abspath(os.path.join(EXAMPLES, "neutrinos"))
+    box = 256000.
+    files = {}
+    # The same grids and phases: gas masses only, or the difference in the positions
+    for name, option in (("gas", "PerturbMass = 1\nMakePerturbDM = 0"), ("position", "MakeGlassGas = 0")):
+        (tmp_path / name).mkdir()
+        extra = ("DifferentTransferFunctions = 1\nRadiationOn = 1\n%s\nFileWithTransferFunction = %s\n"
+                 % (option, os.path.join(tabdir, "class_tk_nu_99.dat")))
+        pfile = write_params(tmp_path / name, ngrid=16, box=box, gas=1, which=2, redshift=99,
+                             pk=os.path.join(tabdir, "class_pk_nu_99.dat"), extra=extra)
+        files[name] = bigfile.File(generate(pfile, verbose=False))
+    f, ref = files["gas"], files["position"]
+    header = f["Header"].attrs
+    assert header["PerturbMass"][0] == 1
+    # Only the gas has individual masses
+    assert "1/Mass" not in f.blocks
+    dm_gas = f["0/Mass"][:] / header["MassTable"][0] - 1
+    assert abs(dm_gas.mean()) < 1e-6 and np.std(dm_gas) > 0
+    # The CDM is the same as with perturbed positions
+    assert np.allclose(f["1/Position"][:], ref["1/Position"][:])
+    assert np.allclose(f["1/Velocity"][:], ref["1/Velocity"][:])
+    # The gas is displaced like the CDM (sampled on an offset grid)
+    disp = [(f["%d/Position" % t][:] - f["%d/PrePosition" % t][:] + box / 2) % box - box / 2 for t in (0, 1)]
+    assert np.std(disp[0]) == pytest.approx(np.std(disp[1]), rel=1e-2)
+    # On large scales the mass weighted gas density is the same as with perturbed positions
+    sel = slice(1, 5)
+    _, p_mass = measure_power(f["0/Position"][:], box, 64, f["0/Mass"][:])
+    _, p_pos = measure_power(ref["0/Position"][:], box, 64)
+    assert np.allclose(p_mass[sel] / p_pos[sel], 1, rtol=2e-2)
+
+
+def test_rewrite_removes_old_blocks(tmp_path):
+    bigfile = pytest.importorskip("bigfile")
+    pfile = write_params(tmp_path, ngrid=8)
+    path = generate(pfile, verbose=False)
+    # A block from an earlier IC, which the new IC does not write
+    with bigfile.File(path) as f:
+        f.create_from_array("1/Mass", np.ones(8 ** 3, dtype="f4"))
+    generate(pfile, verbose=False)
+    assert "1/Mass" not in bigfile.File(path).blocks
+    # Anything that is not a BigFile is left alone
+    other = tmp_path / "notanic"
+    other.mkdir()
+    with pytest.raises(FileExistsError):
+        save.create_file(str(other))
 
 
 def test_grid_center_and_header(tmp_path):

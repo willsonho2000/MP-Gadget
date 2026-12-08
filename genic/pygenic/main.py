@@ -65,9 +65,13 @@ def generate(paramfile, verbose=True):
 
     # Displace both species with the 'total' (CDM + baryon) transfer function,
     # unless they have different transfer functions and we are not perturbing the masses.
+    # With only the gas masses perturbed (MakePerturbDM = 0), both species follow the CDM.
     DMType, GasType = DELTA_CB, DELTA_CB
-    if config.ProduceGas and config.PowerP.DifferentTransferFunctions and not config.PerturbMass:
-        DMType, GasType = DELTA_CDM, DELTA_BAR
+    if config.ProduceGas and config.PowerP.DifferentTransferFunctions:
+        if not config.PerturbMass:
+            DMType, GasType = DELTA_CDM, DELTA_BAR
+        elif not config.MakePerturbDM:
+            DMType, GasType = DELTA_CDM, DELTA_CDM
 
     disp = zeldovich.DisplacementField(nmesh, box, config.Seed, config.UnitaryAmplitude)
 
@@ -92,9 +96,12 @@ def generate(paramfile, verbose=True):
     # delta_bc = delta_b - delta_cdm at the unperturbed positions goes into the masses:
     # m_b = <m_b> (1 + f_c delta_bc) and m_c = <m_c> (1 - f_b delta_bc), with f_c = 1 - f_b.
     # (Hahn, Rampf & Uhlemann 2021, arXiv:2008.09124, eq. 15)
+    # With MakePerturbDM = 0 both species follow the CDM, the CDM masses are uniform and
+    # the gas carries the whole difference: m_b = <m_b> (1 + delta_bc).
     f_b = cosmo.OmegaBaryon / cosmo.Omega0
+    gas_fac = (1 - f_b) if config.MakePerturbDM else 1.
     cdm = zeldovich.ICParticles(cdm_pos)
-    if config.PerturbMass:
+    if config.PerturbMass and config.MakePerturbDM:
         cdm.Mass = mass[1] * (1 - f_b * disp.density_difference(cdm_pos, power, config.Ngrid))
     disp.displacement_fields(cdm, DMType, power, cosmo, config)
     save.write_particle_data(bf, 1, cdm, 0, config.SavePrePos, config.NumFiles)
@@ -102,7 +109,7 @@ def generate(paramfile, verbose=True):
     if config.ProduceGas:
         gas = zeldovich.ICParticles(gas_pos)
         if config.PerturbMass:
-            gas.Mass = mass[0] * (1 + (1 - f_b) * disp.density_difference(gas_pos, power, config.NgridGas))
+            gas.Mass = mass[0] * (1 + gas_fac * disp.density_difference(gas_pos, power, config.NgridGas))
         disp.displacement_fields(gas, GasType, power, cosmo, config)
         save.write_particle_data(bf, 0, gas, ncdm, config.SavePrePos, config.NumFiles)
 

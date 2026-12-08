@@ -78,8 +78,18 @@ density fields. `PerturbMass` chooses how that difference is set up:
   m_cdm(q) = <m_cdm> (1 - f_b delta_bc(q))
   ```
 
-Each particle type then has a `Mass` block. `MassTable` in the header stays the mean
-mass, and the header has `PerturbMass = 1`.
+With `MakePerturbDM = 0` (default 1) only the gas masses are perturbed. Both species
+then get the displacement and velocity of the CDM, so the CDM is the same as with
+uniform masses, and the gas carries the whole difference:
+
+```
+m_gas(q) = <m_gas> (1 + delta_bc(q))
+m_cdm    = <m_cdm>
+```
+
+Each perturbed particle type then has a `Mass` block (only the gas with
+`MakePerturbDM = 0`). `MassTable` in the header stays the mean mass, and the header
+has `PerturbMass = 1`.
 
 Things to know:
 

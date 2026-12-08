@@ -28,6 +28,8 @@ SCHEMA = [
     ("MakeGlassCDM", int, OPTIONAL, 0, "Generate Glass IC for CDM instead of Grid IC."),
     ("PerturbMass", int, OPTIONAL, 0, "If 1, put the baryon-CDM density difference in the particle masses, "
                                       "not in separate displacements. Grids only."),
+    ("MakePerturbDM", int, OPTIONAL, 1, "With PerturbMass = 1: if 0, the CDM masses stay uniform and the gas masses "
+                                          "carry the whole baryon-CDM difference; both species follow the CDM."),
     ("UnitaryAmplitude", int, OPTIONAL, 1, "If 1, Fourier mode amplitudes are not scattered."),
     ("WhichSpectrum", int, OPTIONAL, 2, "Type of spectrum, 2 for file "),
     ("Omega_fld", float, OPTIONAL, 0, "Energy density of dark energy fluid."),
@@ -176,6 +178,7 @@ def read_parameterfile(fname, verbose=True):
     if c.MakeGlassGas < 0:
         c.MakeGlassGas = 1 if powerp.DifferentTransferFunctions and not c.PerturbMass else 0
     c.MakeGlassCDM = ps["MakeGlassCDM"]
+    c.MakePerturbDM = ps["MakePerturbDM"]
     if c.PerturbMass:
         if not (c.ProduceGas and powerp.DifferentTransferFunctions and powerp.WhichSpectrum == 2):
             raise ValueError("PerturbMass needs gas and tabulated transfer functions: set ProduceGas = 1, "
